@@ -118,6 +118,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.gas = 0.0
     self.brake = 0.0
     self.last_torque = 0.0
+
+    self.gasfactor = 1.0
+    self.windfactor = 1.0
     self.pitch = 0.0
 
   def update(self, CC, CC_SP, CS, now_nanos):
