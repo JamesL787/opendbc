@@ -246,8 +246,6 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     if self.frame % 10 == 0:
       if self.CP.openpilotLongitudinalControl:
         # On Nidec, this also controls longitudinal positive acceleration
-        if pcm_accel > 0:
-          pcm_accel *= self.gasfactor
         can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, pcm_accel,
                                                  hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud))
 
