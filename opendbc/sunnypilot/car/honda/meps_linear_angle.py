@@ -1,4 +1,4 @@
-"""Linear-angle EPS (build 0x15): 0x6A2 EPS_LINEAR_ANGLE carries the rack-linear angle (the EPS raw angle minus its
+"""Linear-angle EPS (build 0x15 and Clarity 0x16): 0x6A2 EPS_LINEAR_ANGLE carries the rack-linear angle (the EPS raw angle minus its
 reference, before the firmware VGR map) next to the published 0x14A angle of the same pass, at 100 Hz. On such an EPS
 0xE4 bytes 0-1 are a target in those linear units, panda checks against them (honda.h, latched by the first valid 0x6A2),
 and openpilot steers in them: carState.steeringAngleDeg is the linear angle and the lateral controller uses a plain

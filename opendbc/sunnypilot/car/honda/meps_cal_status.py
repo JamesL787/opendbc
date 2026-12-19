@@ -1,13 +1,13 @@
-"""Modified EPS: the 0x6A4 EPS_CAL_STATUS interlock, protocol v3, build 0x15 only (meps_protocol.py, spec
+"""Modified EPS: the 0x6A4 EPS_CAL_STATUS interlock, protocol v3, build 0x15 and Clarity 0x16 (meps_protocol.py, spec
 rwd-xray lab/PROTOCOL_V3_20261125.md). The v1 builds (MM 0x02, angle 0x04-0x0A, 0x6A4 layouts 2/3) fault
-"unsupported_build"; every layout-4 build outside KNOWN_BUILDS (v2 0x0B-0x0D, the prototypes 0x0E-0x14, or a build newer
+"unsupported_build"; every layout-4 build outside the platform's allowlist (v2 0x0B-0x0D, the prototypes 0x0E-0x14, or a build newer
 than this openpilot) faults "unknown_build" (eps_fault_text tells which: "flash build 0x15 or newer", or "update openpilot").
 
 The interlock is enabled in angle mode only:
   - no 0x6A4 ever seen: angle mode faults "no_status"
   - 0x6A4 seen, then silent for more than STATUS_TIMEOUT_FRAMES: fault "lost" (as for missing EPS frames)
   - a frame that is not layout 4 (byte 0 bit 7 clear, a v1 build): "unsupported_build"
-  - a layout-4 build that is not in KNOWN_BUILDS (anything but 0x15 so far): "unknown_build"
+  - a layout-4 build not supported on this platform: "unknown_build"
   - active MODE != 1 (angle): "inactive_mode" (the EPS switches at the next LKAS idle, which the fault brings about)
   - FAULT (byte 0 bit 6): "angle_fault (<reason>)"; it drops the request and so clears it
   - an angle request for more than LOOP_START_FRAMES with STEERING (byte 0 bit 5: loop running, no fault, stock LKAS
@@ -20,7 +20,7 @@ angle_ready is True only when nothing faults; CarController sends angle payloads
 from opendbc.car.carlog import carlog
 from opendbc.car.honda.values import CAR
 from opendbc.sunnypilot.car.honda.meps_angle_mode import angle_mode
-from opendbc.sunnypilot.car.honda.meps_protocol import KNOWN_BUILDS, MODE_ANGLE, decode_layout4, is_layout4, protocol_of
+from opendbc.sunnypilot.car.honda.meps_protocol import MODE_ANGLE, decode_layout4, is_layout4, protocol_of
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
 
 STATUS_TIMEOUT_FRAMES = 50   # carState updates (100 Hz): 0.5 s, 25 periods of the 50 Hz frame
@@ -41,6 +41,7 @@ def torque_ptm_clarity(CP, CP_SP) -> bool:
 
 class EpsCalStatus:
   def __init__(self, CP_SP, CP=None):
+    self.clarity = CP is not None and CP.carFingerprint == CAR.HONDA_CLARITY
     self.angle = angle_mode(CP_SP)   # angle mode chosen at startup (meps_angle_mode.apply_angle_mode)
     self.torque_ptm = torque_ptm_clarity(CP, CP_SP)
     self.enabled = self.angle or self.torque_ptm
@@ -99,7 +100,7 @@ class EpsCalStatus:
     s = decode_layout4(vl)
     self.build_id, self.active_mode = s["build"], s["mode"]
     self.reason, self.clamp = s["reason_name"], s["clamp"]
-    if self.build_id not in KNOWN_BUILDS:
+    if self.protocol is None:
       return "unknown_build"
     if self.active_mode != MODE_ANGLE:
       return "inactive_mode"
@@ -120,8 +121,8 @@ class EpsCalStatus:
 
   @property
   def protocol(self) -> int | None:
-    """3 (byte-2 angle marker, build 0x15); None before a known build reports."""
-    return protocol_of(self.build_id) if self.announced else None
+    """3 (byte-2 angle marker); None before a platform-supported build reports."""
+    return protocol_of(self.build_id, clarity=self.clarity) if self.announced else None
 
   @property
   def angle_ready(self) -> bool:

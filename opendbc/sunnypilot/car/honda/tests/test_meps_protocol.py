@@ -1,6 +1,5 @@
 """Protocol v3 on the openpilot side (meps_protocol.py, meps_cal_status.py, meps_fault_text.py; spec rwd-xray
-lab/PROTOCOL_V3_20261125.md): build 0x15 is the only supported build. The 0x6A4 interlock faults every other EPS and the
-driver-facing text says why. Build 0x15 owns the override law, so openpilot never sends YIELD."""
+lab/PROTOCOL_V3_20261125.md): build 0x15 across the fleet, plus 0x16 on Clarity. The EPS owns the override law."""
 from types import SimpleNamespace
 
 import pytest
@@ -17,8 +16,10 @@ def test_codec():
   assert P.is_v3_angle(0x4C)
   assert not any(P.is_v3_angle(b) for b in (0x0C, 0x0D, 0x4D, 0x8C, 0xCC, 0x1C, 0x2C, 0x0E, 0x08, 0x48, 0xC8, 0x00))   # YIELD 0x0C is not a frame
   assert P.protocol_of(0x15) == 3
+  assert P.protocol_of(0x15, clarity=True) == P.protocol_of(0x16, clarity=True) == 3
+  assert P.protocol_of(0x17, clarity=True) is None
   assert all(P.protocol_of(b) is None for b in (0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x14, 0x16, 0x20, -1))
-  assert P.KNOWN_BUILDS == P.V3_BUILDS == {0x15}   # explicit: a newer build ID stays unsupported until it is added
+  assert P.V3_BUILDS == {0x15} and P.CLARITY_V3_BUILDS == {0x15, 0x16}
   assert not any(hasattr(P, n) for n in ("byte3_v2", "V2_BUILDS", "v3_byte2", "V3_ANGLE", "never_yields", "yield_tracks_wheel"))
 
 
@@ -74,7 +75,7 @@ def test_v1_builds_are_unsupported(active, requested, build, running):
   assert not ci.CS.eps_cal_status.angle_ready
 
 
-@pytest.mark.parametrize("build", [0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x16, 0x20])
+@pytest.mark.parametrize("build", [0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x17, 0x20])
 def test_other_layout4_builds_are_unknown_and_never_steer(build):
   ci, f = clarity_status()
   cs = f.run(10, build=build)
@@ -85,11 +86,17 @@ def test_other_layout4_builds_are_unknown_and_never_steer(build):
     assert fr[0:2] == bytes(2) and fr[2] == P.V3_STANDBY and fr[3] == 0     # only STANDBY: any other firmware ignores it
 
 
-def test_0x15_is_ready_and_drives():
+@pytest.mark.parametrize("build", [0x15, 0x16])
+def test_clarity_v3_is_ready_and_drives(build):
   ci, f = clarity_status()
-  cs = f.run(10, lin_deg=0.0)
+  cs = f.run(10, build=build, lin_deg=0.0)
   assert not cs.steerFaultTemporary and ci.CS.eps_cal_status.fault == "" and ci.CS.eps_cal_status.protocol == 3
   assert ci.CS.eps_cal_status.angle_ready and ci.CS.eps_cal_status.loop_running
+  assert e4(ci, f, False)[1][:4] == bytes((0, 0, P.V3_STANDBY, 0))
+  assert e4(ci, f, True, 5.0)[1][2:4] == bytes((P.V3_DRIVE, 0))
+  f.run(4, build=build, lin_deg=0.0, fault=True, reason=6)
+  assert ci.CS.eps_cal_status.fault == "angle_fault (ANGLE_INVALID)"
+  assert e4(ci, f, True, 5.0)[1][:4] == bytes((0, 0, P.V3_STANDBY, 0))
 
 
 def test_inactive_mode_and_angle_fault_and_loop_not_running():
@@ -150,7 +157,7 @@ def test_driver_press_never_sends_yield():
   ("", 0x15, ""),
   ("unknown_build", 0x0B, "EPS firmware build 0x0b is not supported: flash build 0x15 or newer"),
   ("unsupported_build", 0x0A, "EPS firmware build 0x0a is not supported: flash build 0x15 or newer"),
-  ("unknown_build", 0x16, "EPS firmware build 0x16 is newer than this openpilot: update openpilot"),
+  ("unknown_build", 0x17, "EPS firmware build 0x17 is newer than this openpilot: update openpilot"),
   ("no_status", -1, "EPS firmware is not reporting (no 0x6A4)"),
   ("lost", 0x15, "EPS firmware status lost"),
   ("inactive_mode", 0x15, "EPS is not in angle mode yet: re-engage"),

@@ -71,8 +71,10 @@ def target_deg(dat):
   return int.from_bytes(dat[0:2], "big", signed=True) / -10.
 
 
-@pytest.fixture(params=sorted(FAMILIES), ids=str)
+@pytest.fixture(params=[*sorted(FAMILIES), "clarity-0x16"], ids=str)
 def car(request):
+  if request.param == "clarity-0x16":
+    return Car(make(CAR.HONDA_CLARITY), build=0x16)
   return Car(make(FAMILIES[request.param]))
 
 
@@ -112,7 +114,7 @@ def test_a_driver_press_never_yields_and_panda_passes(car):
     assert ok and dat[2] == DRIVE and dat[2] != YIELD and dat[3] == 0, (i, dat.hex())
 
 
-@pytest.mark.parametrize("build", [0x0B, 0x0E, 0x14, 0x16])
+@pytest.mark.parametrize("build", [0x0B, 0x0E, 0x14, 0x17])
 def test_other_builds_get_only_standby(car, build):
   car.build = build
   for lat in (False, True, True, True):
@@ -120,6 +122,16 @@ def test_other_builds_get_only_standby(car, build):
       _, dat, ok = car.step(lat, 5.0)
       assert ok and dat[2] == STANDBY and dat[0:2] == bytes(2)
   assert car.ci.CS.eps_cal_status.fault == "unknown_build"
+
+
+@pytest.mark.parametrize("platform", [platform for platform in FLEET if platform != CAR.HONDA_CLARITY])
+def test_build_16_stays_unsupported_outside_clarity(platform):
+  car = Car(make(platform), build=0x16)
+  settle(car)
+  _, dat, ok = car.step(True, 5.0)
+  assert ok and dat[:4] == bytes((0, 0, STANDBY, 0))
+  assert car.ci.CS.eps_cal_status.fault == "unknown_build"
+  assert car.ci.CS.eps_cal_status.protocol is None
 
 
 def test_no_0x6A2_means_no_drive(car):
