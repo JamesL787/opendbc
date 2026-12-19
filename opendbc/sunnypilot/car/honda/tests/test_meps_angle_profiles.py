@@ -71,6 +71,27 @@ def test_vm_limit_is_capped_at_the_published_cap():
 
 # --- the sender's limits ---
 
+# 0x15 EPS reference supplied by the firmware author: m/s and rack-linear deg/s
+# at 5 m/s³ lateral jerk. This is not an absolute-angle or a jump-reject table.
+@pytest.mark.parametrize("speed,slew", [(5, 170), (8, 170), (10, 143.9), (12, 103.1), (14, 78.5),
+                                       (16, 62.6), (18, 51.6), (20, 43.8), (25, 31.8), (30, 25.3)])
+@pytest.mark.parametrize("profile", [None, *PANDA_ROWS.values()], ids=lambda p: "clarity" if p is None else f"row{p.index}")
+def test_wire_target_stays_within_firmware_slew(profile, speed, slew):
+  sender = cam.AngleModeSender(profile)
+  raw_targets = [0]
+  for demand in (500., -500.):
+    for _ in range(100):
+      raw, steering = sender.update(True, demand, raw_targets[-1] / -10., speed, True, engage_s=0.)
+      assert steering
+      raw_targets.append(raw)
+  assert raw_targets[100] < raw_targets[0] and raw_targets[-1] > raw_targets[100]  # reversal, not standby
+  for frames in (1, 10):
+    # Count wire units rather than rounding deg/s. Endpoint rounding can contribute
+    # at most one 0.1° count to the entire interval, not one count on every frame.
+    bound = slew * DT_CTRL * frames * 10 + 1
+    assert max(abs(b - a) for a, b in zip(raw_targets[:-frames], raw_targets[frames:], strict=True)) <= bound + 1e-9
+
+
 def test_step_is_the_jerk_step_and_inside_the_eps_jump():
   for profile in (None, *PANDA_ROWS.values()):
     for v in (0., 3., 6., 10., 15., 21., 31., 40.):
