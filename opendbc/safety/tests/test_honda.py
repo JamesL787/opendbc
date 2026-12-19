@@ -3,7 +3,6 @@ import unittest
 import numpy as np
 
 from opendbc.car.honda.values import HondaSafetyFlags, CAR as HONDA_CAR
-from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from opendbc.safety.tests.libsafety import libsafety_py
 import opendbc.safety.tests.common as common
 from opendbc.car.structs import CarParams
@@ -300,8 +299,20 @@ class HondaBase(common.CarSafetyTest):
         self.assertEqual(0, self.safety.get_mads_button_press())
 
 
-# ********************* Honda Nidec **********************
+  def test_vehicle_moving(self):
+    # XMISSION_SPEED is 0.01 kph per bit: 0.01 sets only the low byte, 2.56 only the high byte
+    # Vehicles without ENGINE_DATA use integer ABS ticks instead.
+    for speed in ((1, 256) if self.safety.get_current_safety_param() & HondaSafetyFlags.NO_ENGINE_DATA_MSG else (0.01, 2.56)):
+      # a brake press that was already pressed only disengages while moving
+      self._rx(self._speed_msg(0))
+      self._rx(self._user_brake_msg(1))
+      self.safety.set_controls_allowed(1)
+      self._rx(self._speed_msg(speed))
+      self._rx(self._user_brake_msg(1))
+      self.assertFalse(self.safety.get_controls_allowed())
 
+
+# ********************* Honda Nidec **********************
 
 class TestHondaNidecSafetyBase(HondaBase):
   TX_MSGS = HONDA_N_COMMON_TX_MSGS + HONDA_N_STOCK_LONGITUDINAL_TX_MSGS
@@ -423,6 +434,28 @@ class TestHondaNidecSafetyBase(HondaBase):
     self.assertTrue(self._tx(self._send_brake_msg(0)))
     self.assertFalse(self._tx(self._send_brake_msg(1)))
 
+  def test_alt_steer_safety_check(self):
+    # CR-V and RDX steer with 0x194
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(common.make_msg(0, 0x194, dat=b'\x10\x00\x00\x00')))
+
+  def test_brake_switch_debounce(self):
+    # brake switch alone counts as brake pressed once set for two frames
+    self._rx(self.packer.make_can_msg_safety("POWERTRAIN_DATA", self.PT_BUS, {"BRAKE_SWITCH": 1}))
+    self.assertFalse(self.safety.get_brake_pressed_prev())
+    self._rx(self.packer.make_can_msg_safety("POWERTRAIN_DATA", self.PT_BUS, {"BRAKE_SWITCH": 1}))
+    self.assertTrue(self.safety.get_brake_pressed_prev())
+
+  def test_block_aeb(self):
+    for controls_allowed in [True, False]:
+      self.safety.set_controls_allowed(controls_allowed)
+      for aeb_signals in ({"AEB_REQ_1": 1}, {"AEB_REQ_2": 1}, {"AEB_STATUS": 1}):
+        values = {"COMPUTER_BRAKE": 0, **aeb_signals}
+        msg = self.packer.make_can_msg_safety("BRAKE_COMMAND", self.PT_BUS, values)
+        self.assertFalse(self._tx(msg), msg=aeb_signals)
+      inactive = self.packer.make_can_msg_safety("BRAKE_COMMAND", self.PT_BUS, {})
+      self.assertEqual(self._tx(inactive), [0x1FA, self.PT_BUS] in self.TX_MSGS)
+
 
 class TestHondaNidecPcmSafety(HondaPcmEnableBase, TestHondaNidecSafetyBase):
   """
@@ -445,7 +478,8 @@ class TestHondaNidecGasInterceptorSafety(GasInterceptorSafetyTest, HondaButtonEn
   def setUp(self):
     self.packer = CANPackerSafety("honda_civic_touring_2016_can_generated")
     self.safety = libsafety_py.libsafety
-    self.safety.set_current_safety_param_sp(HondaSafetyFlagsSP.GAS_INTERCEPTOR)
+    self._safety_param_sp = HondaSafetyFlagsSP.GAS_INTERCEPTOR
+    self.safety.set_current_safety_param_sp(self._safety_param_sp)
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaNidec, 0)
     self.safety.init_tests()
 
@@ -500,7 +534,8 @@ class TestHondaNidecAltGasInterceptorSafety(GasInterceptorSafetyTest, HondaButto
   def setUp(self):
     self.packer = CANPackerSafety("acura_ilx_2016_can_generated")
     self.safety = libsafety_py.libsafety
-    self.safety.set_current_safety_param_sp(HondaSafetyFlagsSP.GAS_INTERCEPTOR)
+    self._safety_param_sp = HondaSafetyFlagsSP.GAS_INTERCEPTOR
+    self.safety.set_current_safety_param_sp(self._safety_param_sp)
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaNidec, HondaSafetyFlags.NIDEC_ALT)
     self.safety.init_tests()
 
@@ -530,7 +565,8 @@ class TestHondaNidecStockLongitudinalSafety(HondaPcmEnableBase, TestHondaNidecSa
   def setUp(self):
     self.packer = CANPackerSafety("honda_civic_touring_2016_can_generated")
     self.safety = libsafety_py.libsafety
-    self.safety.set_current_safety_param_sp(HondaSafetyFlagsSP.STOCK_LONGITUDINAL)
+    self._safety_param_sp = HondaSafetyFlagsSP.STOCK_LONGITUDINAL
+    self.safety.set_current_safety_param_sp(self._safety_param_sp)
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaNidec, 0)
     self.safety.init_tests()
 
@@ -578,7 +614,8 @@ class TestHondaNidecPcmRlxBridgeSafety(TestHondaNidecPcmAltSafety):
   def setUp(self):
     self.packer = CANPackerSafety("acura_rlx_2017_can_generated")
     self.safety = libsafety_py.libsafety
-    self.safety.set_current_safety_param_sp(HondaSafetyFlagsSP.NIDEC_HYBRID)
+    self._safety_param_sp = HondaSafetyFlagsSP.NIDEC_HYBRID
+    self.safety.set_current_safety_param_sp(self._safety_param_sp)
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaNidec,
                                  HondaSafetyFlags.NIDEC_ALT | HondaSafetyFlags.RLX_STEER_BRIDGE)
     self.safety.init_tests()
@@ -715,6 +752,9 @@ class TestHondaBoschSafety(HondaPcmEnableBase, TestHondaBoschSafetyBase):
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaBosch, 0)
     self.safety.init_tests()
 
+  def test_supplemental_control(self):
+    self.assertTrue(self._tx(common.make_msg(0, 0xE5, dat=(0x10800004).to_bytes(8, "little"))))
+
 
 class TestHondaBoschAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschAltBrakeSafetyBase):
   """
@@ -782,6 +822,15 @@ class TestHondaBoschLongSafety(HondaButtonEnableBase, TestHondaBoschSafetyBase):
         self.safety.set_controls_allowed(controls_allowed)
         send = self.MIN_ACCEL <= accel <= self.MAX_ACCEL if controls_allowed else accel == 0
         self.assertEqual(send, self._tx(self._send_gas_brake_msg(self.NO_GAS, accel)), (controls_allowed, accel))
+
+  def test_block_aeb(self):
+    for controls_allowed in [True, False]:
+      self.safety.set_controls_allowed(controls_allowed)
+      for aeb_signals in ({"AEB_STATUS": 1}, {"AEB_PREPARE": 1}, {"AEB_BRAKING": 1}):
+        values = {"GAS_COMMAND": self.NO_GAS, "ACCEL_COMMAND": 0, **aeb_signals}
+        msg = self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
+        self.assertFalse(self._tx(msg), msg=aeb_signals)
+      self.assertTrue(self._tx(self._send_gas_brake_msg(self.NO_GAS, 0)))
 
 
 class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
@@ -873,6 +922,15 @@ class TestHondaBoschRadarlessLongSafety(common.LongitudinalAccelSafetyTest, Hond
   def test_spam_cancel_safety_check(self):
     pass
 
+  def test_block_aeb(self):
+    for controls_allowed in [True, False]:
+      self.safety.set_controls_allowed(controls_allowed)
+      for aeb_signals in ({"AEB_STATUS": 1}, {"AEB_PREPARE": 1}, {"AEB_BRAKING": 1}):
+        values = {"ACCEL_COMMAND": 0, **aeb_signals}
+        msg = self.packer.make_can_msg_safety("ACC_CONTROL", self.PT_BUS, values)
+        self.assertFalse(self._tx(msg), msg=aeb_signals)
+      self.assertTrue(self._tx(self._accel_msg(0)))
+
 
 class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLongSafety):
   """
@@ -884,6 +942,26 @@ class TestHondaBoschRadarlessLongNoEngineDataMsgSafety(TestHondaBoschRadarlessLo
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaBosch,
                                  HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG | HondaSafetyFlags.NO_ENGINE_DATA_MSG)
     self.safety.init_tests()
+
+  def _rx_signal_state(self, msg):
+    state = super()._rx_signal_state(msg)
+    if msg.addr != 0x20E:
+      return state
+    # Padding changes the recomputed checksum. Verify the exact dedup key,
+    # then compare every other bit, including the counter and motion state.
+    ffi = libsafety_py.ffi
+    pos = ffi.offsetof("SafetyCopy", "state") + ffi.offsetof("SafetyState", "honda_abs_prev_counter_checksum")
+    self.assertEqual(state[pos], msg.data[7] & 0x3F)
+    return state[:pos] + bytes([state[pos] & 0xF0]) + state[pos+1:]
+
+  def test_abs_repeat_and_new_sample(self):
+    first = self._speed_msg(4)
+    self.assertTrue(self._rx(first))
+    self.assertTrue(self.safety.get_vehicle_moving())
+    self.assertTrue(self._rx(first))
+    self.assertTrue(self.safety.get_vehicle_moving())
+    self.assertTrue(self._rx(self._speed_msg(0)))
+    self.assertFalse(self.safety.get_vehicle_moving())
 
   # ABS_SENSOR values increase with movement. Change in sum of units per message approximates units of XMISSION_SPEED.
   def _speed_msg(self, speed):
@@ -1017,7 +1095,8 @@ class TestHondaNidecHybridSafety(TestHondaNidecPcmSafety):
   def setUp(self):
     self.packer = CANPackerSafety("honda_clarity_hybrid_2018_can_generated")
     self.safety = libsafety_py.libsafety
-    self.safety.set_current_safety_param_sp(HondaSafetyFlagsSP.NIDEC_HYBRID)
+    self._safety_param_sp = HondaSafetyFlagsSP.NIDEC_HYBRID
+    self.safety.set_current_safety_param_sp(self._safety_param_sp)
     self.safety.set_safety_hooks(CarParams.SafetyModel.hondaNidec, 0)
     self.safety.init_tests()
 
@@ -1037,11 +1116,13 @@ class _HondaAngleSetup:
     super().setUp()
     if self.DBC is not None:
       self.packer = CANPackerSafety(self.DBC)
-    self.safety.set_current_safety_param_sp(self.SP_PARAM)
+    self._safety_param_sp = self.SP_PARAM
+    self.safety.set_current_safety_param_sp(self._safety_param_sp)
     self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
     self.safety.init_tests()
 
   def tearDown(self):
+    super().tearDown()
     self.safety.set_current_safety_param_sp(0)
 
 
@@ -1208,8 +1289,10 @@ class TestHondaNidecClarityAngleSafety(_HondaAngleSetup, _HondaAngleStandardTest
     values = {"LINEAR_ANGLE": -raw / 10., "PUBLISHED_ANGLE": -raw / 10.}
     if counter is not None:
       values["COUNTER"] = counter
-    fix = (lambda m: (m[0], m[1][:7] + bytes([m[1][7] ^ 0x01]), m[2])) if corrupt else None
-    return self.packer.make_can_msg_safety("EPS_LINEAR_ANGLE", self.PT_BUS, values, fix_checksum=fix)
+    msg = self.packer.make_can_msg_safety("EPS_LINEAR_ANGLE", self.PT_BUS, values)
+    if corrupt:
+      msg.data[7] ^= 0x01
+    return msg
 
   def _set_meas(self, raw, checksum_ok=True):
     for _ in range(6):
@@ -1920,28 +2003,25 @@ class TestClarityInterceptorBrakeGuard(unittest.TestCase):
       self.assertTrue(self.safety.safety_rx_hook(msg))
       self.assertEqual(self.safety.safety_fwd_hook(2, msg.addr), destination)
 
-    for disable_stock_aeb in (False, True):
-      for takeover_brake in (200, 201):
-        with self.subTest(disable_stock_aeb=disable_stock_aeb, takeover_brake=takeover_brake):
-          self.configure(self.FLAGS)
-          self.safety.set_alternative_experience(ALTERNATIVE_EXPERIENCE.DISABLE_STOCK_AEB if disable_stock_aeb else 0)
-          self.pedal()
-          # Independent camera counter: host brake transmissions must not advance it.
-          camera = CANPackerSafety("honda_clarity_hybrid_2018_can_generated")
+    for takeover_brake in (200, 201):
+      with self.subTest(takeover_brake=takeover_brake):
+        self.configure(self.FLAGS)
+        self.pedal()
+        # Independent camera counter: host brake transmissions must not advance it.
+        camera = CANPackerSafety("honda_clarity_hybrid_2018_can_generated")
 
-          self.assertTrue(self.safety.safety_tx_hook(self.packet(hybrid=200)))
-          check_camera(camera, 80, True, -1)  # Valid RX, but weaker than the host: do not forward to bus 0.
-          for tick in (1, 2, 3):
-            self.safety.set_timer(tick * 20_000)
-            self.assertTrue(self.safety.safety_tx_hook(self.packet(hybrid=200)))  # No intervening camera RX.
+        self.assertTrue(self.safety.safety_tx_hook(self.packet(hybrid=200)))
+        check_camera(camera, 80, True, -1)  # Valid RX, but weaker than the host: do not forward to bus 0.
+        for tick in (1, 2, 3):
+          self.safety.set_timer(tick * 20_000)
+          self.assertTrue(self.safety.safety_tx_hook(self.packet(hybrid=200)))  # No intervening camera RX.
 
-          destination = -1 if disable_stock_aeb else 0
-          check_camera(camera, takeover_brake, True, destination)
-          self.assertEqual(self.safety.safety_tx_hook(self.packet(hybrid=200)), disable_stock_aeb)
-          check_camera(camera, 80, True, destination)  # Once forwarded, the camera keeps priority through weaker requests.
-          self.assertEqual(self.safety.safety_tx_hook(self.packet(hybrid=200)), disable_stock_aeb)
-          check_camera(camera, 0, False, -1)
-          self.assertTrue(self.safety.safety_tx_hook(self.packet(hybrid=200)))
+        check_camera(camera, takeover_brake, True, 0)
+        self.assertFalse(self.safety.safety_tx_hook(self.packet(hybrid=200)))
+        check_camera(camera, 80, True, 0)  # Once forwarded, the camera keeps priority through weaker requests.
+        self.assertFalse(self.safety.safety_tx_hook(self.packet(hybrid=200)))
+        check_camera(camera, 0, False, -1)
+        self.assertTrue(self.safety.safety_tx_hook(self.packet(hybrid=200)))
 
 
 class TestClarityAngleWithPedalAndRlx(unittest.TestCase):

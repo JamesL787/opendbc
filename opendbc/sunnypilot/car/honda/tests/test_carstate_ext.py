@@ -20,7 +20,7 @@ def test_gas_interceptor_state_is_forwarded_exactly(state):
   ret = structs.CarState()
   ret_sp = structs.CarStateSP()
 
-  CarStateExt(CP, CP_SP).update(ret, ret_sp, can_parsers)
+  CarStateExt(CP, CP_SP).update_ext(ret, ret_sp, can_parsers)
 
   assert ret_sp.gasInterceptorState == state
   assert not ret.gasPressed
@@ -39,7 +39,7 @@ def test_noisy_vehicle_gas_pressed_threshold_is_512(car_fingerprint, gas, gas_pr
   can_parsers = {Bus.pt: parser, Bus.cam: SimpleNamespace(vl={})}
   ret = structs.CarState()
 
-  CarStateExt(CP, CP_SP).update(ret, structs.CarStateSP(), can_parsers)
+  CarStateExt(CP, CP_SP).update_ext(ret, structs.CarStateSP(), can_parsers)
 
   assert ret.gasPressed is gas_pressed
 
@@ -56,6 +56,6 @@ def test_other_hondas_keep_standard_gas_pressed_threshold(gas, gas_pressed):
   can_parsers = {Bus.pt: parser, Bus.cam: SimpleNamespace(vl={})}
   ret = structs.CarState()
 
-  CarStateExt(CP, CP_SP).update(ret, structs.CarStateSP(), can_parsers)
+  CarStateExt(CP, CP_SP).update_ext(ret, structs.CarStateSP(), can_parsers)
 
   assert ret.gasPressed is gas_pressed

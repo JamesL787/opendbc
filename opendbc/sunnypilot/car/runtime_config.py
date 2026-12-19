@@ -95,6 +95,8 @@ class TeslaCarConfig:
 class ToyotaCarConfig:
   enforce_stock_longitudinal: bool
   stop_and_go_hack: bool
+  enhanced_bsm: bool = False
+  tss2_smooth: bool = False
 
 
 @dataclass(frozen=True, slots=True)

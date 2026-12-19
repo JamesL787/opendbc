@@ -1056,7 +1056,7 @@ def commands(self, CC, CS, accel, gas, brake, wind_brake, hill_brake, prior_wind
             else:
               self.windfactor_before_brake = self.windfactor
           inhibit_gas = clarity_pedal and (not clarity_propulsion or apply_brake > 0 or self.clarity_hold.latched)
-          can_sends.extend(GasInterceptorCarController.update(
+          can_sends.extend(GasInterceptorCarController.update_gas_interceptor(
             self, CC, CS, 0.0 if inhibit_gas else gas * self.gasfactor, brake,
             0.0 if inhibit_gas else wind_brake, self.packer, self.frame,
           ))

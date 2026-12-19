@@ -36,9 +36,6 @@ class RadarInterface(RadarInterfaceBase):
       # Nidec
       self.rcp = _create_nidec_can_parser(CP.carFingerprint)
       self.trigger_msg = 0x445
-      self.track_id = 0
-
-    self.updated_messages = set()
 
   @property
   def point_statuses(self) -> dict[int, int] | None:
@@ -50,30 +47,16 @@ class RadarInterface(RadarInterfaceBase):
       self.bosch_a.v_ego = self.v_ego
       return self.bosch_a.update(can_strings)
 
-    if self.radar_off_can or self.rcp is None:
-      return super().update(None)
+    return super().update(can_strings)
 
-    vls = self.rcp.update(can_strings)
-    self.updated_messages.update(vls)
-
-    if self.trigger_msg not in self.updated_messages:
-      return None
-
-    rr = self._update(self.updated_messages)
-    self.updated_messages.clear()
-    return rr
-
-  def _update(self, updated_messages):
+  def _update(self, rcp, updated_messages):
     if self.bosch_a is not None:
       self.bosch_a.v_ego = self.v_ego
       return self.bosch_a._update_bosch_a(updated_messages)
-    return self._update_nidec(updated_messages)
-
-  def _update_nidec(self, updated_messages):
     ret = structs.RadarData()
 
     for ii in sorted(updated_messages):
-      cpt = self.rcp.vl[ii]
+      cpt = rcp.vl[ii]
       if ii == 0x400:
         # check for radar faults
         self.radar_fault = cpt['RADAR_STATE'] != 0x79
@@ -90,7 +73,7 @@ class RadarInterface(RadarInterfaceBase):
         if ii in self.pts:
           del self.pts[ii]
 
-    if not self.rcp.can_valid:
+    if not rcp.can_valid:
       ret.errors.canError = True
     if self.radar_fault:
       ret.errors.radarFault = True

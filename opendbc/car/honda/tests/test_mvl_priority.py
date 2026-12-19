@@ -72,7 +72,12 @@ def source(name):
 
 def load_reference(name, **injected):
   text = source(name)
-  # Only a display format fix for newer NumPy. No longitudinal expression changes.
+  # Adapt only helper names imported from the host and the NumPy display format.
+  # The frozen donor supplies its own gas helper, still named update.
+  text = text.replace("MadsCarController.update(", "MadsCarController.update_mads(")
+  text = text.replace("IntelligentCruiseButtonManagementInterface.update(", "IntelligentCruiseButtonManagementInterface.update_icbm(")
+  if name == "legacy_carcontroller":
+    text = text.replace("GasInterceptorCarController.update(", "GasInterceptorCarController.update_gas_interceptor(")
   text = text.replace('f"{speed_val:02d}"', 'f"{int(speed_val):02d}"')
   tree = ast.parse(text)
   for node in tree.body:

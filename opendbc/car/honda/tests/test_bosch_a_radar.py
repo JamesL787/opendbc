@@ -5,7 +5,6 @@ import pytest
 
 from opendbc.can import CANPacker
 from opendbc.can.dbc import DBC as DbcFile
-from opendbc.can.parser import get_raw_value
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.honda.hondacan import CanBus
@@ -168,7 +167,7 @@ class TestDbcBitGeometry:
     assert signal.offset == -3.0
     assert BOSCH_A_RANGE_OFFSET_M == -346.0 / 128.0
     for raw, expected in ((48, 0.0), (208, 10.0), (1000, 59.5), (1648, 100.0), (4094, 252.875)):
-      decoded = get_raw_value(make_f0(range_raw=raw), signal)
+      decoded = signal.get_raw_value(make_f0(range_raw=raw))
       assert decoded * signal.factor + signal.offset == expected
 
   def test_f0_fields(self):
@@ -177,17 +176,17 @@ class TestDbcBitGeometry:
     for _ in range(500):
       b = [rng.randint(0, 255) for _ in range(8)]
       dat = bytes(b)
-      assert get_raw_value(dat, msg.sigs['STATUS']) == (b[1] >> 4) & 0x0F
-      assert get_raw_value(dat, msg.sigs['FRAME_IDX']) == b[3] & 0x0F
-      assert get_raw_value(dat, msg.sigs['RANGE_RAW']) == (b[2] << 4) | (b[3] >> 4)
-      assert get_raw_value(dat, msg.sigs['AZIMUTH_RAW']) == (b[4] << 3) | (b[5] >> 5)
+      assert msg.sigs['STATUS'].get_raw_value(dat) == (b[1] >> 4) & 0x0F
+      assert msg.sigs['FRAME_IDX'].get_raw_value(dat) == b[3] & 0x0F
+      assert msg.sigs['RANGE_RAW'].get_raw_value(dat) == (b[2] << 4) | (b[3] >> 4)
+      assert msg.sigs['AZIMUTH_RAW'].get_raw_value(dat) == (b[4] << 3) | (b[5] >> 5)
 
   def test_f1_frame_idx(self):
     msg = self.dbc.msgs[0x281]
     rng = random.Random(1)
     for _ in range(500):
       b = [rng.randint(0, 255) for _ in range(8)]
-      assert get_raw_value(bytes(b), msg.sigs['FRAME_IDX']) == (b[3] >> 1) & 0x0F
+      assert msg.sigs['FRAME_IDX'].get_raw_value(bytes(b)) == (b[3] >> 1) & 0x0F
 
   def test_f2_fields(self):
     msg = self.dbc.msgs[0x282]
@@ -195,8 +194,8 @@ class TestDbcBitGeometry:
     for _ in range(500):
       b = [rng.randint(0, 255) for _ in range(8)]
       dat = bytes(b)
-      assert get_raw_value(dat, msg.sigs['FRAME_IDX']) == b[1] & 0x0F
-      assert get_raw_value(dat, msg.sigs['LIFECYCLE_RAW']) == (b[0] << 4) | (b[1] >> 4)
+      assert msg.sigs['FRAME_IDX'].get_raw_value(dat) == b[1] & 0x0F
+      assert msg.sigs['LIFECYCLE_RAW'].get_raw_value(dat) == (b[0] << 4) | (b[1] >> 4)
 
   def test_f3_fields(self):
     msg = self.dbc.msgs[0x283]
@@ -204,10 +203,10 @@ class TestDbcBitGeometry:
     for _ in range(500):
       b = [rng.randint(0, 255) for _ in range(8)]
       dat = bytes(b)
-      assert get_raw_value(dat, msg.sigs['AZIMUTH_EDGE_A_RAW']) == (b[0] << 3) | (b[1] >> 5)
-      assert get_raw_value(dat, msg.sigs['FRAME_IDX']) == (b[1] >> 1) & 0x0F
-      assert get_raw_value(dat, msg.sigs['AZIMUTH_EDGE_B_RAW']) == (b[2] << 3) | (b[3] >> 5)
-      assert get_raw_value(dat, msg.sigs['AZIMUTH_EDGE_SIGMA_A_RAW']) == (b[4] << 2) | (b[5] >> 6)
+      assert msg.sigs['AZIMUTH_EDGE_A_RAW'].get_raw_value(dat) == (b[0] << 3) | (b[1] >> 5)
+      assert msg.sigs['FRAME_IDX'].get_raw_value(dat) == (b[1] >> 1) & 0x0F
+      assert msg.sigs['AZIMUTH_EDGE_B_RAW'].get_raw_value(dat) == (b[2] << 3) | (b[3] >> 5)
+      assert msg.sigs['AZIMUTH_EDGE_SIGMA_A_RAW'].get_raw_value(dat) == (b[4] << 2) | (b[5] >> 6)
 
   def test_track_id_is_f3_byte6_and_does_not_overlap_existing_fields(self):
     def affected_bits(signal):
@@ -216,7 +215,7 @@ class TestDbcBitGeometry:
         for bit in range(8):
           data = bytearray(8)
           data[byte] = 1 << bit
-          if get_raw_value(bytes(data), signal) != 0:
+          if signal.get_raw_value(bytes(data)) != 0:
             bits.add((byte, bit))
       return bits
 
@@ -240,7 +239,7 @@ class TestDbcBitGeometry:
     msg = self.dbc.msgs[BOSCH_A_MAIN_IDS[0][3]]
     for _ in range(500):
       data = bytes(rng.randint(0, 255) for _ in range(8))
-      assert get_raw_value(data, msg.sigs['TRACK_ID']) == data[6]
+      assert msg.sigs['TRACK_ID'].get_raw_value(data) == data[6]
 
   def test_aux_fields(self):
     msg = self.dbc.msgs[0x2C8]
@@ -248,13 +247,13 @@ class TestDbcBitGeometry:
     for _ in range(500):
       b = [rng.randint(0, 255) for _ in range(8)]
       dat = bytes(b)
-      assert get_raw_value(dat, msg.sigs['FRAME_IDX']) == (b[1] >> 1) & 0x0F
-      assert get_raw_value(dat, msg.sigs['REL_VELOCITY_RAW']) == (b[0] << 3) | (b[1] >> 5)
-      assert get_raw_value(dat, msg.sigs['REL_VELOCITY_UNCERTAINTY_RAW']) == (b[2] << 2) | (b[3] >> 6)
-      assert get_raw_value(dat, msg.sigs['FW_LID_00C9_RAW']) == (b[4] << 2) | (b[5] >> 6)
-      assert get_raw_value(dat, msg.sigs['FW_LID_00CA_RAW']) == (b[6] << 2) | (b[7] >> 6)
-      assert get_raw_value(dat, msg.sigs['AZIMUTH_EDGE_SIGMA_B_RAW']) == (b[4] << 2) | (b[5] >> 6)
-      assert get_raw_value(dat, msg.sigs['RANGE_RATIO_RAW']) == (b[6] << 2) | (b[7] >> 6)
+      assert msg.sigs['FRAME_IDX'].get_raw_value(dat) == (b[1] >> 1) & 0x0F
+      assert msg.sigs['REL_VELOCITY_RAW'].get_raw_value(dat) == (b[0] << 3) | (b[1] >> 5)
+      assert msg.sigs['REL_VELOCITY_UNCERTAINTY_RAW'].get_raw_value(dat) == (b[2] << 2) | (b[3] >> 6)
+      assert msg.sigs['FW_LID_00C9_RAW'].get_raw_value(dat) == (b[4] << 2) | (b[5] >> 6)
+      assert msg.sigs['FW_LID_00CA_RAW'].get_raw_value(dat) == (b[6] << 2) | (b[7] >> 6)
+      assert msg.sigs['AZIMUTH_EDGE_SIGMA_B_RAW'].get_raw_value(dat) == (b[4] << 2) | (b[5] >> 6)
+      assert msg.sigs['RANGE_RATIO_RAW'].get_raw_value(dat) == (b[6] << 2) | (b[7] >> 6)
 
   def test_semantic_quality_aliases_exist_on_every_slot(self):
     for slot in range(BOSCH_A_NUM_SLOTS):
@@ -314,7 +313,7 @@ class TestDbcBitGeometry:
             for bit in range(8):
               data = bytearray(8)
               data[byte] = 1 << bit
-              if get_raw_value(bytes(data), signal) != 0:
+              if signal.get_raw_value(bytes(data)) != 0:
                 bits.add((byte, bit))
           return bits
 

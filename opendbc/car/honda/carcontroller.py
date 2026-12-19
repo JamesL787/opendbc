@@ -466,7 +466,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     }
 
   def update(self, CC, CC_SP, CS, now_nanos):
-    MadsCarController.update(self, self.CP, CC, CC_SP)
+    MadsCarController.update_mads(self, self.CP, CC, CC_SP)
     live = self.nrdr.live_tuning()
     # Latch the command law for this process. Losing/replacing an SP message
     # must fail closed on freshness, not flip back to another law mid-drive.
@@ -1450,7 +1450,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
               # The interceptor adds road-load compensation internally. Do not let it
               # request propulsion while relinquishing control or applying friction brake.
               inhibit_gas = clarity_pedal and (not clarity_propulsion or apply_brake > 0 or self.clarity_hold.latched)
-              can_sends.extend(GasInterceptorCarController.update(
+              can_sends.extend(GasInterceptorCarController.update_gas_interceptor(
                 self, CC, CS, 0.0 if inhibit_gas else learned_gas, brake,
                 0.0 if inhibit_gas else wind_brake, self.packer, self.frame, live.roen_acceleration_limits,
                 wind_brake_enabled=live.pedal_wind_brake,
@@ -1635,7 +1635,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                                                      CS.scm_ambient_light, self.CP, bus=self.CAN.camera))
 
     # Intelligent Cruise Button Management
-    can_sends.extend(IntelligentCruiseButtonManagementInterface.update(self, CC_SP, CS, self.packer, self.frame,
+    can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CC_SP, CS, self.packer, self.frame,
                                                                        self.last_button_frame, self.CAN))
 
     new_actuators = actuators.as_builder()

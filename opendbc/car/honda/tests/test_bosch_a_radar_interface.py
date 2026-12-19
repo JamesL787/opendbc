@@ -142,6 +142,6 @@ def test_selected_bosch_a_direct_update_uses_its_actual_protocol(candidate):
   radar = RadarInterface(cp, CP_SP)
   assert radar.bosch_a is not None
   assert radar.update([]) is None
-  result = radar._update([radar.trigger_msg])
+  result = radar._update(radar.rcp, {radar.trigger_msg})
   assert result.errors.canError
   assert not result.points
