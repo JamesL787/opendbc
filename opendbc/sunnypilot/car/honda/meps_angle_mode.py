@@ -1,4 +1,4 @@
-"""Angle mode: openpilot sends a steering-wheel angle target in 0xE4 to an angle-mode EPS build, protocol v3 only, build 0x15
+"""Angle mode: openpilot sends a steering-wheel angle target in 0xE4 to a v3 EPS, build 0x15 or, on Clarity only, 0x16
 (meps_protocol.py, rwd-xray lab/PROTOCOL_V3_20261125.md; the release set is lab/RELEASE_0x15_20261129). Every other build (v1
 0x04-0x0A, v2 0x0B-0x0D, the prototypes 0x0E-0x14, a build this openpilot does not know yet) is unsupported: meps_cal_status
 faults it ("unsupported_build" / "unknown_build") and nothing steers. The EPS owns the whole driver-override law, so openpilot

@@ -1,6 +1,6 @@
-"""Honda modified-EPS wire protocol v3, EPS build 0x15 and newer builds only once they are added here, one place. Earlier
+"""Honda modified-EPS wire protocol v3, EPS build 0x15 across the fleet and 0x16 on the Clarity. Earlier
 protocols (v1 builds 0x04-0x0A, v2 builds 0x0B-0x0D) and the prototype v3 builds below 0x15 (0x0E-0x14) are not supported:
-eps_cal_status faults them and nothing steers. Build 0x15 is the final EPS build: it owns the whole driver-override law
+eps_cal_status faults them and nothing steers. Both supported builds own the whole driver-override law
 (authority law and backstop inside the EPS), so openpilot never sends a YIELD frame and the target stays the plan.
 
 Spec: rwd-xray lab/PROTOCOL_V3_20261125.md.
@@ -24,6 +24,8 @@ from enum import IntEnum
 # newer" (eps_fault_text).
 V3_BUILDS = {0x15}
 KNOWN_BUILDS = V3_BUILDS
+# Biscuit-Labs/openpilot#238: 0x16 changes the EPS tracker and override return, not the wire protocol.
+CLARITY_V3_BUILDS = V3_BUILDS | {0x16}
 MODE_ANGLE = 1      # 0x6A4 active MODE: 0 stock tables, 1 angle tables
 
 
@@ -48,8 +50,8 @@ def is_v3_angle(b2: int) -> bool:
   return b2 == V3_DRIVE
 
 
-def protocol_of(build_id: int) -> int | None:
-  return 3 if build_id in V3_BUILDS else None
+def protocol_of(build_id: int, *, clarity: bool = False) -> int | None:
+  return 3 if build_id in (CLARITY_V3_BUILDS if clarity else KNOWN_BUILDS) else None
 
 
 def is_layout4(vl) -> bool:
