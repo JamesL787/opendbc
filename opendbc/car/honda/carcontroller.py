@@ -139,6 +139,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.braking = False
     self.brake_steady = 0.
     self.brake_last = 0.
+    # How fast the brake may build, per frame. The Clarity's braking was tuned with DT_CTRL (~0.7 s to a -3.5 m/s^2
+    # request); 3x reaches it in ~0.25 s, so stops start more sharply. Release is not limited by this.
+    self.brake_rise_rate = DT_CTRL if CP.carFingerprint == CAR.HONDA_CLARITY else 3 * DT_CTRL
     self.apply_brake_last = 0
     self.last_pump_ts = 0.
     self.stopping_counter = 0
@@ -188,7 +191,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     pre_limit_brake, self.braking, self.brake_steady = actuator_hysteresis(brake, self.braking, self.brake_steady)
 
     # *** rate limit after the enable check ***
-    self.brake_last = rate_limit(pre_limit_brake, self.brake_last, -2., 3 * DT_CTRL)
+    self.brake_last = rate_limit(pre_limit_brake, self.brake_last, -2., self.brake_rise_rate)
 
     # vehicle hud display, wait for one update from 10Hz 0x304 msg
     alert_fcw, alert_steer_required = process_hud_alert(hud_control.visualAlert)
