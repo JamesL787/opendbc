@@ -20,6 +20,10 @@ VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 _BrakeModifier = 0.0
+# The boost below grows 0.01 per frame (100 Hz) and is subtracted from the 4.8 divisor. Uncapped, it passed 4.8 after
+# ~4.8 s of a request under -3.9 m/s^2, the divisor changed sign and the brake command fell from full to 0. The brake
+# is already at its 1.0 clip once the boost reaches 0.9, so capping it at 1.0 changes nothing before that point.
+BRAKE_MODIFIER_MAX = 1.0
 
 
 def compute_gb_honda_bosch(accel, speed):
@@ -30,7 +34,7 @@ def compute_gb_honda_bosch(accel, speed):
 def compute_gb_honda_nidec(accel, speed):
   global _BrakeModifier
   if accel < -3.9:
-    _BrakeModifier += 0.01
+    _BrakeModifier = min(_BrakeModifier + 0.01, BRAKE_MODIFIER_MAX)
   else:
     _BrakeModifier = 0.0
   creep_brake = 0.0
