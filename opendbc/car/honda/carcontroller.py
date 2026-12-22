@@ -6,6 +6,7 @@ from opendbc.car.honda import hondacan
 from opendbc.car.honda.values import CAR, CruiseButtons, HondaFlags, CarControllerParams
 from opendbc.car.interfaces import CarControllerBase
 
+from opendbc.sunnypilot.car.honda.clarity_brake import clarity_brake_command
 from opendbc.sunnypilot.car.honda.mads import MadsCarController
 from opendbc.sunnypilot.car.honda.gas_interceptor import GasInterceptorCarController
 from opendbc.sunnypilot.car.honda.icbm import IntelligentCruiseButtonManagementInterface
@@ -216,8 +217,11 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
           can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
                                                         self.stopping_counter, self.CP))
         else:
-          apply_brake = np.clip(self.brake_last - wind_brake, 0.0, 1.0)
-          apply_brake = int(np.clip(apply_brake * self.params.NIDEC_BRAKE_MAX, 0, self.params.NIDEC_BRAKE_MAX - 1))
+          brake_fraction = np.clip(self.brake_last - wind_brake, 0.0, 1.0)
+          if self.CP.carFingerprint == CAR.HONDA_CLARITY:
+            apply_brake = clarity_brake_command(brake_fraction, CS.out.vEgo)
+          else:
+            apply_brake = int(np.clip(brake_fraction * self.params.NIDEC_BRAKE_MAX, 0, self.params.NIDEC_BRAKE_MAX - 1))
           pump_on, self.last_pump_ts = brake_pump_hysteresis(apply_brake, self.apply_brake_last, self.last_pump_ts, ts)
 
           pcm_override = True
@@ -225,7 +229,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                                                          pcm_override, pcm_cancel_cmd, alert_fcw,
                                                          CS.stock_brake, self.CP_SP))
           self.apply_brake_last = apply_brake
-          self.brake = apply_brake / self.params.NIDEC_BRAKE_MAX
+          # the Clarity's command is not linear in the brake fraction, so report the fraction itself
+          self.brake = float(brake_fraction) if self.CP.carFingerprint == CAR.HONDA_CLARITY else apply_brake / self.params.NIDEC_BRAKE_MAX
 
           can_sends.extend(GasInterceptorCarController.update_gas_interceptor(self, CC, CS, gas, brake, wind_brake, self.packer, self.frame))
 
