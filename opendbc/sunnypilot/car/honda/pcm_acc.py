@@ -11,7 +11,7 @@ is cancelled as before. With openpilot off (passive) the PCM's cruise state is r
 """
 import numpy as np
 
-from opendbc.car import structs
+from opendbc.car import DT_CTRL, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda.values import CAR, HondaFlags
 
@@ -23,6 +23,13 @@ PCM_GAS_V = [38., 38., 48., 62., 66., 66., 74., 94., 98.]
 # at the stop. 0.33 is ~102 on the hybrid field through clarity_brake_command, about what stock ACC holds.
 STANDSTILL_HOLD_BRAKE = 0.33
 
+# Under this speed a car in the stopping state counts as stopped: openpilot enters stopping below 0.3 m/s, and the
+# hybrid can creep at ~0.2 m/s without ever setting the standstill flag.
+STOPPED_SPEED = 0.3
+
+# the hold fades in over this time instead of stepping in, which was a lurch at the end of every stop
+STANDSTILL_HOLD_RAMP_S = 1.5
+
 
 def qualified(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> bool:
   return (CP.carFingerprint == CAR.HONDA_CLARITY and CP.openpilotLongitudinalControl and not CP.pcmCruise and
@@ -30,17 +37,23 @@ def qualified(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> bool:
 
 
 class StandstillHold:
-  """Latched once the car stops while openpilot is stopping; released when openpilot leaves the stopping state.
-  carState.standstill flickers at ~2 Hz while stopped, and following it pumped the brake twice a second."""
+  """Latched once the car stops (or creeps under STOPPED_SPEED) while openpilot is stopping; released when openpilot
+  leaves the stopping state. carState.standstill flickers at ~2 Hz while stopped, and following it pumped the brake."""
   def __init__(self):
     self.latched = False
+    self.floor = 0.0
 
-  def update(self, brake: float, standstill: bool, stopping: bool) -> float:
-    self.latched = stopping and (self.latched or standstill)
-    return max(brake, STANDSTILL_HOLD_BRAKE) if self.latched else brake
+  def update(self, brake: float, standstill: bool, stopping: bool, v_ego: float, dt: float = DT_CTRL) -> float:
+    self.latched = stopping and (self.latched or standstill or abs(v_ego) < STOPPED_SPEED)
+    if not self.latched:
+      self.floor = 0.0
+      return brake
+    self.floor = min(STANDSTILL_HOLD_BRAKE, self.floor + STANDSTILL_HOLD_BRAKE * dt / STANDSTILL_HOLD_RAMP_S)
+    return max(brake, self.floor)
 
   def reset(self):
     self.latched = False
+    self.floor = 0.0
 
 
 def hud_gas(v_ego: float) -> int:
