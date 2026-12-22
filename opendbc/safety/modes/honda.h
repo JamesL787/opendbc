@@ -21,6 +21,11 @@
 #define HONDA_GAS_INTERCEPTOR_ADDR_CHECK \
   {.msg = {{0x201, 0, 6, 50U, .max_counter = 15U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
 
+// The angle-capable Clarity EPS: its measured angle (EPS_LINEAR_ANGLE) and STEER_STATUS
+#define HONDA_CLARITY_ANGLE_ADDR_CHECKS                                                                                                \
+  {.msg = {{0x6A2, 0, 8, 100U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* EPS_LINEAR_ANGLE */  \
+  {.msg = {{0x18F, 0, 7, 100U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* STEER_STATUS */      \
+
 #define HONDA_N_COMMON_TX_MSGS \
   {0xE4,  0, 5, .check_relay = true},   \
   {0x194, 0, 4, .check_relay = true},   \
@@ -72,6 +77,118 @@ static int HONDA_GET_INTERCEPTOR(const CANPacket_t *msg) {
   return (int)avg;
 }
 
+// Clarity angle mode. The angle-capable EPS firmware (39990+TRW+A020) takes a steering wheel angle target in bytes 0-1 of 0xE4,
+// 0.1 deg per bit, when byte 2 is 0x4C (DRIVE). The torque request bit stays 0 in it. Byte 2 is 0x0D (STANDBY) with a zero
+// target while not steering. A zero target in DRIVE steers to center, so "bytes 0-1 are 0" does not mean "not steering".
+#define HONDA_ANGLE_DRIVE 0x4CU
+#define HONDA_ANGLE_STANDBY 0x0DU
+
+// bits 3:2 of byte 2 set: an angle frame to that EPS firmware, no torque frame has them
+static bool honda_is_angle_frame(const CANPacket_t *msg) {
+  return (msg->data[2] & 0x0CU) == 0x0CU;
+}
+
+static void honda_clarity_angle_rx(const CANPacket_t *msg) {
+  if (msg->addr == 0x158U) {
+    UPDATE_VEHICLE_SPEED((float)GET_BYTES_BE(msg, 0, 2) * 0.01f * KPH_TO_MS);
+  }
+
+  if (msg->addr == 0x18FU) {
+    safety.honda_eps_hard_press = (msg->data[4] >> 4U) == 4U;
+  }
+
+  if (msg->addr == 0x6A2U) {
+    const int angle = to_signed(GET_BYTES_BE(msg, 0, 2), 16);
+    // the first sample fills the window, which starts out as zeros
+    const int samples = safety.honda_angle_meas_seen ? 1 : MAX_SAMPLE_VALS;
+    for (int i = 0; i < samples; i++) {
+      update_sample(&safety.angle_meas, angle);
+    }
+    safety.honda_angle_meas_seen = true;
+    safety.honda_angle_meas_ts = safety_ts;
+  }
+}
+
+// The limits of steer_angle_cmd_checks_vm (~3.6 m/s^2 and ~3.6 m/s^3 from a vehicle model, real time rate), with these differences:
+//  - the target is 0 and not the measured angle while not steering
+//  - steering starts within one step of any of the last measured samples, since openpilot's angle is 10-20 ms older than panda's
+//  - the step also stays under the EPS's own jump threshold
+//  - no steering without a recent measured angle, or while the EPS reports a hard driver press
+static bool honda_clarity_angle_checks(const CANPacket_t *msg) {
+  // on-center ratio, and the more cautious slip factor of two measured cars
+  static const AngleSteeringParams HONDA_CLARITY_STEERING_PARAMS = {
+    .slip_factor = -0.00049f,
+    .steer_ratio = 17.38f,
+    .wheelbase = 2.75f,
+  };
+
+  static const AngleSteeringLimits HONDA_CLARITY_STEERING_LIMITS = {
+    .max_angle = 5784,  // 500 deg after the variable-ratio map
+    .angle_deg_to_can = 10,
+    .frequency = 100U,
+  };
+
+  static const struct lookup_t HONDA_CLARITY_EPS_JUMP = {{0.f, 5.f, 15.f}, {4.f, 4.f, 1.f}};  // m/s, deg per frame
+  const uint32_t HONDA_ANGLE_MEAS_TIMEOUT = 50000U;  // us
+
+  const float to_can = HONDA_CLARITY_STEERING_LIMITS.angle_deg_to_can;
+  const int max_angle = HONDA_CLARITY_STEERING_LIMITS.max_angle;
+  const int target = to_signed(GET_BYTES_BE(msg, 0, 2), 16);
+  const uint8_t mode = msg->data[2];
+  const bool lateral_allowed = safety.controls_allowed || safety.controls_allowed_lateral;
+
+  bool violation = msg->data[3] != 0U;
+  bool steering = false;
+
+  if (mode == HONDA_ANGLE_DRIVE) {
+    const float MAX_LATERAL_ACCEL = ISO_LATERAL_ACCEL + (EARTH_G * AVERAGE_ROAD_ROLL);  // ~3.6 m/s^2
+    const float fudged_speed = safety_max_float(vehicle_speed_ms(safety.vehicle_speed.min) - 1.0f, 1.0f);
+
+    // *** lateral accel limit ***
+    const float curvature_factor = get_curvature_factor(fudged_speed, HONDA_CLARITY_STEERING_PARAMS);
+    const float accel_angle = get_angle_from_curvature(MAX_LATERAL_ACCEL / (fudged_speed * fudged_speed), curvature_factor,
+                                                       HONDA_CLARITY_STEERING_PARAMS);
+    const int accel_angle_can = safety_min_int(limit_to_can(accel_angle, to_can, 1.0f), max_angle);
+    violation |= safety_max_limit_check(target, accel_angle_can, -accel_angle_can);
+
+    // *** lateral jerk limit, in m/s^3 the same number as the accel limit: accel_angle per second ***
+    const float jerk_step = accel_angle / (float)HONDA_CLARITY_STEERING_LIMITS.frequency;
+    const float eps_step = safety_interpolate(HONDA_CLARITY_EPS_JUMP, fudged_speed);
+    const int step_can = safety_min_int(limit_to_can(jerk_step, to_can, 1.0f), limit_to_can(eps_step, to_can, 1.0f));
+
+    int highest = safety.desired_angle_last;
+    int lowest = safety.desired_angle_last;
+    if (!safety.honda_angle_steering_prev) {
+      highest = safety_clamp_int(safety.angle_meas.max, -max_angle, max_angle);
+      lowest = safety_clamp_int(safety.angle_meas.min, -max_angle, max_angle);
+    }
+    violation |= safety_max_limit_check(target, highest + step_can, lowest - step_can);
+
+    // *** measured angle and EPS state ***
+    violation |= !safety.honda_angle_meas_seen;
+    violation |= safety_get_ts_elapsed(safety_ts, safety.honda_angle_meas_ts) > HONDA_ANGLE_MEAS_TIMEOUT;
+    violation |= safety.honda_eps_hard_press;
+
+    // *** real time rate limit, always evaluated since it counts the frame ***
+    violation |= rt_angle_rate_limit_check(HONDA_CLARITY_STEERING_LIMITS);
+
+    violation |= !lateral_allowed;
+    steering = !violation;
+  } else {
+    // not steering: STANDBY, or an idle torque frame
+    violation |= (target != 0) || ((mode != HONDA_ANGLE_STANDBY) && (mode != 0U));
+  }
+
+  if ((mode != HONDA_ANGLE_DRIVE) || !lateral_allowed) {
+    safety.rt_angle_msgs = 0U;
+    safety.ts_angle_check_last = safety_ts;
+  }
+
+  safety.desired_angle_last = target;
+  safety.honda_angle_steering_prev = steering;
+  return violation;
+}
+
 static void honda_rx_hook(const CANPacket_t *msg) {
   const bool pcm_cruise = ((safety_setup.honda_hw == HONDA_BOSCH) && !safety_setup.honda_bosch_long) || ((safety_setup.honda_hw == HONDA_NIDEC) && !safety_setup.enable_gas_interceptor);
   unsigned int pt_bus = honda_get_pt_bus();
@@ -79,6 +196,10 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   // sample speed
   if (msg->addr == 0x158U) {
     safety.vehicle_moving = (msg->data[0] | msg->data[1]) != 0U;
+  }
+
+  if (safety_setup.honda_clarity_angle) {
+    honda_clarity_angle_rx(msg);
   }
 
   // check ACC main state
@@ -276,13 +397,22 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
   }
 
   // STEER: safety check
-  if ((msg->addr == 0xE4U) || (msg->addr == 0x194U)) {
+  if (safety_setup.honda_clarity_angle && (msg->addr == 0xE4U)) {
+    if (honda_clarity_angle_checks(msg)) {
+      tx = false;
+    }
+  } else if ((msg->addr == 0xE4U) || (msg->addr == 0x194U)) {
     if (!(safety.controls_allowed || safety.controls_allowed_lateral)) {
       bool steer_applied = (msg->data[0] | msg->data[1]) != 0U;
       if (steer_applied) {
         tx = false;
       }
     }
+    // a Clarity steered by torque never sends an angle frame, its EPS could act on it
+    if (safety_setup.honda_clarity_brake && (msg->addr == 0xE4U) && honda_is_angle_frame(msg)) {
+      tx = false;
+    }
+  } else {
   }
 
   // Bosch supplemental control check
@@ -334,6 +464,7 @@ static safety_config honda_nidec_init(uint16_t param) {
   const uint16_t HONDA_PARAM_SP_NIDEC_HYBRID = 1;
   const uint16_t HONDA_PARAM_GAS_INTERCEPTOR = 2;
   const uint16_t HONDA_PARAM_SP_CLARITY_BRAKE = 4;
+  const uint16_t HONDA_PARAM_SP_CLARITY_ANGLE = 8;
 
   safety_setup.honda_hw = HONDA_NIDEC;
   safety_setup.honda_alt_brake_msg = false;
@@ -348,6 +479,7 @@ static safety_config honda_nidec_init(uint16_t param) {
   safety_setup.honda_nidec_hybrid = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_SP_NIDEC_HYBRID);
   safety_setup.enable_gas_interceptor = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_GAS_INTERCEPTOR);
   safety_setup.honda_clarity_brake = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_SP_CLARITY_BRAKE);
+  safety_setup.honda_clarity_angle = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_SP_CLARITY_ANGLE);
 
   if (enable_nidec_alt) {
     // For Nidecs with main on signal on an alternate msg (missing 0x326)
@@ -389,6 +521,27 @@ static safety_config honda_nidec_init(uint16_t param) {
     }
 
     SET_TX_MSGS(HONDA_N_INTERCEPTOR_TX_MSGS, ret);
+  }
+
+  if (safety_setup.honda_clarity_angle) {
+    if (safety_setup.enable_gas_interceptor) {
+      static const RxCheck honda_clarity_angle_interceptor_rx_checks[] = {
+        HONDA_COMMON_RX_CHECKS(0)
+        {.msg = {{0x1FA, 2, 8, 50U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // BRAKE_COMMAND
+        HONDA_GAS_INTERCEPTOR_ADDR_CHECK
+        HONDA_CLARITY_ANGLE_ADDR_CHECKS
+      };
+
+      SET_RX_CHECKS(honda_clarity_angle_interceptor_rx_checks, ret);
+    } else {
+      static const RxCheck honda_clarity_angle_rx_checks[] = {
+        HONDA_COMMON_RX_CHECKS(0)
+        {.msg = {{0x1FA, 2, 8, 50U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // BRAKE_COMMAND
+        HONDA_CLARITY_ANGLE_ADDR_CHECKS
+      };
+
+      SET_RX_CHECKS(honda_clarity_angle_rx_checks, ret);
+    }
   }
 
   return ret;
@@ -467,6 +620,8 @@ static safety_config honda_bosch_init(uint16_t param) {
   };
 
   safety_setup.honda_hw = HONDA_BOSCH;
+  safety_setup.honda_clarity_brake = false;
+  safety_setup.honda_clarity_angle = false;
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
   // Checking for alternate brake override from safety parameter

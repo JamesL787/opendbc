@@ -356,6 +356,12 @@ typedef struct {
   // sunnypilot
   int gas_interceptor_prev;
 
+  // Clarity angle mode, with rt_angle_msgs, desired_angle_last and angle_meas above
+  bool honda_angle_steering_prev;    // the last 0xE4 was an allowed angle target
+  bool honda_angle_meas_seen;
+  uint32_t honda_angle_meas_ts;
+  bool honda_eps_hard_press;         // the EPS stopped steering for a hard driver press
+
   // MADS, see sunnypilot/mads.h
   ButtonState mads_button_press;
   MADSState m_mads_state;
@@ -420,6 +426,7 @@ typedef struct {
 
   bool honda_nidec_hybrid;
   bool honda_clarity_brake;
+  bool honda_clarity_angle;
 
   bool hyundai_escc;
   bool hyundai_longitudinal_main_cruise_toggleable;
