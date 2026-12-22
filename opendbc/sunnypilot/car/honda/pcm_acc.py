@@ -19,10 +19,28 @@ from opendbc.car.honda.values import CAR, HondaFlags
 PCM_GAS_BP = [v * CV.MPH_TO_MS for v in (0., 2., 4., 6.5, 10., 18., 22., 27., 35.)]
 PCM_GAS_V = [38., 38., 48., 62., 66., 66., 74., 94., 98.]
 
+# Brake floor while openpilot is stopping a stopped car. With creep gone the hold was only what was left of the request
+# at the stop. 0.33 is ~102 on the hybrid field through clarity_brake_command, about what stock ACC holds.
+STANDSTILL_HOLD_BRAKE = 0.33
+
 
 def qualified(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> bool:
   return (CP.carFingerprint == CAR.HONDA_CLARITY and CP.openpilotLongitudinalControl and not CP.pcmCruise and
           CP_SP.enableGasInterceptor and not CP.flags & HondaFlags.BOSCH)
+
+
+class StandstillHold:
+  """Latched once the car stops while openpilot is stopping; released when openpilot leaves the stopping state.
+  carState.standstill flickers at ~2 Hz while stopped, and following it pumped the brake twice a second."""
+  def __init__(self):
+    self.latched = False
+
+  def update(self, brake: float, standstill: bool, stopping: bool) -> float:
+    self.latched = stopping and (self.latched or standstill)
+    return max(brake, STANDSTILL_HOLD_BRAKE) if self.latched else brake
+
+  def reset(self):
+    self.latched = False
 
 
 def hud_gas(v_ego: float) -> int:

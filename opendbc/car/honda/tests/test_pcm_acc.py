@@ -29,6 +29,15 @@ class TestClarityPcmAcc(unittest.TestCase):
     self.assertEqual(values, sorted(values))
     self.assertEqual(max(values), 98)
 
+class TestClarityStandstillHold(unittest.TestCase):
+  def test_latches_through_the_standstill_flicker(self):
+    hold = pcm_acc.StandstillHold()
+    self.assertEqual(hold.update(0.1, False, True), 0.1)
+    for standstill in (True, False, True, False):
+      self.assertEqual(hold.update(0.1, standstill, True), pcm_acc.STANDSTILL_HOLD_BRAKE)
+    self.assertEqual(hold.update(0.5, True, True), 0.5)
+    self.assertEqual(hold.update(0.0, False, False), 0.0)
+
 
 if __name__ == "__main__":
   unittest.main()
