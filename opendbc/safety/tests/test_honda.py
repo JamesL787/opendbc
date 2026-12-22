@@ -596,6 +596,31 @@ class TestHondaBoschCANFDAltBrakeSafety(HondaPcmEnableBase, TestHondaBoschCANFDS
     Covers the Honda Bosch CANFD safety mode with stock longitudinal and an alternate brake message
   """
   SAFETY_PARAM = HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.ALT_BRAKE
+class TestHondaNidecClarityBrakeSafety(TestHondaNidecGasInterceptorSafety):
+  """
+    The Clarity: hybrid brake field up to 320, with the gas interceptor
+  """
+
+  BRAKE_SIG = "COMPUTER_BRAKE_HYBRID"
+  DBC = "honda_clarity_hybrid_2018_can_generated"
+  MAX_BRAKE = 320
+  SP = HondaSafetyFlagsSP.NIDEC_HYBRID | HondaSafetyFlagsSP.GAS_INTERCEPTOR | HondaSafetyFlagsSP.CLARITY_BRAKE
+
+  def setUp(self):
+    self._safety_param_sp = self.SP
+    TestHondaNidecSafetyBase.setUp(self)
+
+  def test_brake_ceiling_needs_both_flags(self):
+    for sp, limit in ((HondaSafetyFlagsSP.NIDEC_HYBRID, 255),
+                      (HondaSafetyFlagsSP.NIDEC_HYBRID | HondaSafetyFlagsSP.CLARITY_BRAKE, 320)):
+      self.safety.set_current_safety_param_sp(sp)
+      self.safety.set_safety_hooks(CarParams.SafetyModel.hondaNidec, 0)
+      self.safety.init_tests()
+      self.safety.set_controls_allowed(True)
+      self.assertTrue(self._tx(self._send_brake_msg(limit)))
+      self.assertFalse(self._tx(self._send_brake_msg(limit + 1)))
+
+
 class TestHondaNidecHybridSafety(TestHondaNidecPcmSafety):
   """
     Covers the Honda Nidec safety mode with hybrid brake

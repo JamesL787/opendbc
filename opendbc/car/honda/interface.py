@@ -273,6 +273,10 @@ class CarInterface(CarInterfaceBase):
       ret.enableGasInterceptor = 0x201 in fingerprint[CAN.pt]
       stock_cp.pcmCruise = not ret.enableGasInterceptor
 
+    # the Clarity's COMPUTER_BRAKE_HYBRID may reach 320 in panda (its stock ACC camera's own ceiling)
+    if candidate == CAR.HONDA_CLARITY:
+      ret.safetyParam |= HondaSafetyFlagsSP.CLARITY_BRAKE
+
     if ret.enableGasInterceptor and candidate not in HONDA_BOSCH:
       ret.safetyParam |= HondaSafetyFlagsSP.GAS_INTERCEPTOR
 

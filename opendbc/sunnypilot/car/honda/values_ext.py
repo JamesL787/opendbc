@@ -17,3 +17,4 @@ class HondaFlagsSP(IntFlag):
 class HondaSafetyFlagsSP:
   NIDEC_HYBRID = 1
   GAS_INTERCEPTOR = 2
+  CLARITY_BRAKE = 4

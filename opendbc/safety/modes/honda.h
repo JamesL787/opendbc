@@ -221,7 +221,10 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     if (safety_setup.honda_nidec_hybrid) {
       safety.honda_brake = (msg->data[6] << 2) | (msg->data[7] >> 6);
     }
-    if (longitudinal_brake_checks((int)safety.honda_brake, HONDA_NIDEC_LONG_LIMITS)) {
+    // Clarity only: COMPUTER_BRAKE_HYBRID may reach 320, the stock ACC camera's own ceiling on that field
+    const LongitudinalLimits HONDA_CLARITY_BRAKE_LIMITS = {.max_brake = 320};
+    const bool clarity_brake = safety_setup.honda_clarity_brake && safety_setup.honda_nidec_hybrid;
+    if (longitudinal_brake_checks((int)safety.honda_brake, clarity_brake ? HONDA_CLARITY_BRAKE_LIMITS : HONDA_NIDEC_LONG_LIMITS)) {
       tx = false;
     }
     if (safety.honda_fwd_brake) {
@@ -330,6 +333,7 @@ static safety_config honda_nidec_init(uint16_t param) {
 
   const uint16_t HONDA_PARAM_SP_NIDEC_HYBRID = 1;
   const uint16_t HONDA_PARAM_GAS_INTERCEPTOR = 2;
+  const uint16_t HONDA_PARAM_SP_CLARITY_BRAKE = 4;
 
   safety_setup.honda_hw = HONDA_NIDEC;
   safety_setup.honda_alt_brake_msg = false;
@@ -343,6 +347,7 @@ static safety_config honda_nidec_init(uint16_t param) {
 
   safety_setup.honda_nidec_hybrid = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_SP_NIDEC_HYBRID);
   safety_setup.enable_gas_interceptor = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_GAS_INTERCEPTOR);
+  safety_setup.honda_clarity_brake = GET_FLAG(safety_setup.current_safety_param_sp, HONDA_PARAM_SP_CLARITY_BRAKE);
 
   if (enable_nidec_alt) {
     // For Nidecs with main on signal on an alternate msg (missing 0x326)

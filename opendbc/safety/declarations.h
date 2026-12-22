@@ -419,6 +419,7 @@ typedef struct {
   bool gm_non_acc;
 
   bool honda_nidec_hybrid;
+  bool honda_clarity_brake;
 
   bool hyundai_escc;
   bool hyundai_longitudinal_main_cruise_toggleable;
