@@ -6,6 +6,7 @@ from opendbc.car.honda import hondacan
 from opendbc.car.honda.values import CAR, CruiseButtons, HondaFlags, CarControllerParams
 from opendbc.car.interfaces import CarControllerBase
 
+from opendbc.sunnypilot.car.honda import pcm_acc
 from opendbc.sunnypilot.car.honda.clarity_brake import clarity_brake_command
 from opendbc.sunnypilot.car.honda.mads import MadsCarController
 from opendbc.sunnypilot.car.honda.gas_interceptor import GasInterceptorCarController
@@ -119,12 +120,18 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.brake = 0.0
     self.last_torque = 0.0
 
+    # Clarity with an interceptor: the PCM stays in ACC while openpilot is engaged (pcm_acc.py)
+    self.keep_pcm_acc = pcm_acc.qualified(CP, CP_SP)
+
   def update(self, CC, CC_SP, CS, now_nanos):
     MadsCarController.update_mads(self, self.CP, CC, CC_SP)
     actuators = CC.actuators
     hud_control = CC.hudControl
     hud_v_cruise = hud_control.setSpeed / CS.v_cruise_factor if hud_control.speedVisible else 255
     pcm_cancel_cmd = CC.cruiseControl.cancel
+    if self.keep_pcm_acc:
+      # carstate hides the PCM's ACC from openpilot in this mode, so the cancel on disengage is sent from here
+      pcm_cancel_cmd = CS.pcm_acc_active and not CC.enabled
 
     if CC.longActive:
       accel = actuators.accel
@@ -193,6 +200,9 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
                      np.clip(CS.out.vEgo + 5.0, 0.0, 100.0)]
       pcm_speed = float(np.interp(gas - brake, pcm_speed_BP, pcm_speed_V))
       pcm_accel = int(np.clip((accel / 1.44) / max_accel, 0.0, 1.0) * self.params.NIDEC_GAS_MAX)
+
+    if self.keep_pcm_acc and CC.longActive:
+      pcm_accel = pcm_acc.hud_gas(CS.out.vEgo)
 
     if not self.CP.openpilotLongitudinalControl:
       if self.frame % 2 == 0 and not (self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)):
