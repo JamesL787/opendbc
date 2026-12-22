@@ -7,6 +7,7 @@ from opendbc.car.honda.values import CAR, CruiseButtons, HondaFlags, CarControll
 from opendbc.car.interfaces import CarControllerBase
 
 from opendbc.sunnypilot.car.honda import pcm_acc
+from opendbc.sunnypilot.car.honda.clarity_angle.carcontroller import ClarityAngleCarController
 from opendbc.sunnypilot.car.honda.clarity_brake import clarity_brake_command
 from opendbc.sunnypilot.car.honda.mads import MadsCarController
 from opendbc.sunnypilot.car.honda.gas_interceptor import GasInterceptorCarController
@@ -95,13 +96,14 @@ def process_hud_alert(hud_alert):
 
 
 class CarController(CarControllerBase, MadsCarController, GasInterceptorCarController, IntelligentCruiseButtonManagementInterface,
-                    EpsModCarController):
+                    EpsModCarController, ClarityAngleCarController):
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
     MadsCarController.__init__(self)
     GasInterceptorCarController.__init__(self, CP, CP_SP)
     IntelligentCruiseButtonManagementInterface.__init__(self, CP, CP_SP)
     EpsModCarController.__init__(self, CP, CP_SP)
+    ClarityAngleCarController.__init__(self, CP_SP)
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.params = CarControllerParams(CP)
     self.CAN = hondacan.CanBus(CP)
@@ -175,7 +177,10 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
         can_sends.append(make_tester_present_msg(0x18DAB0F1, 1, suppress_response=True))
 
     # Send steering command.
-    can_sends.append(hondacan.create_steering_control(self.packer, self.CAN, apply_torque, CC.latActive, self.tja_control))
+    if self.clarity_angle:
+      can_sends.append(ClarityAngleCarController.update_clarity_angle(self, CC, CS, self.packer, self.CAN.lkas))
+    else:
+      can_sends.append(hondacan.create_steering_control(self.packer, self.CAN, apply_torque, CC.latActive, self.tja_control))
 
     # wind brake from air resistance decel at high speed
     wind_brake = np.interp(CS.out.vEgo, [0.0, 2.3, 35.0], [0.001, 0.002, 0.15])
@@ -282,6 +287,10 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     new_actuators.brake = self.brake
     new_actuators.torque = self.last_torque
     new_actuators.torqueOutputCan = apply_torque
+    if self.clarity_angle:
+      new_actuators.torque = 0.
+      new_actuators.torqueOutputCan = 0
+      new_actuators.steeringAngleDeg = self.angle_sender.angle
 
     self.frame += 1
     return new_actuators, can_sends

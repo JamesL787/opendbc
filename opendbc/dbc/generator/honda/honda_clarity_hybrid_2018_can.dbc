@@ -22,3 +22,32 @@ BO_ 769 VEHICLE_STATE2: 8 ADAS
  SG_ SET_ME_X5F : 39|8@0+ (1,0) [0|255] "" XXX
  SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" XXX
  SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" XXX
+
+BO_ 1698 EPS_LINEAR_ANGLE: 8 EPS
+ SG_ LINEAR_ANGLE : 7|16@0- (-0.1,0) [-3276.8|3276.7] "deg" EON
+ SG_ PUBLISHED_ANGLE : 23|16@0- (-0.1,0) [-3276.8|3276.7] "deg" EON
+ SG_ INTEGRATOR : 39|16@0- (1,0) [-32768|32767] "" EON
+ SG_ LOOP_RUNNING : 48|1@0+ (1,0) [0|1] "" EON
+ SG_ REF_LATCHED : 49|1@0+ (1,0) [0|1] "" EON
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" EON
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" EON
+
+BO_ 1700 EPS_CAL_STATUS: 8 EPS
+ SG_ LAYOUT_4 : 7|1@0+ (1,0) [0|1] "" EON
+ SG_ FAULT : 6|1@0+ (1,0) [0|1] "" EON
+ SG_ STEERING : 5|1@0+ (1,0) [0|1] "" EON
+ SG_ CLAMP : 4|1@0+ (1,0) [0|1] "" EON
+ SG_ LKAS_STATE : 3|2@0+ (1,0) [0|3] "" EON
+ SG_ ACTIVE_MODE : 1|2@0+ (1,0) [0|3] "" EON
+ SG_ BUILD_ID : 15|8@0+ (1,0) [0|255] "" EON
+ SG_ GAIN : 23|4@0+ (1,0) [0|15] "" EON
+ SG_ REASON : 19|4@0+ (1,0) [0|15] "" EON
+ SG_ ANGLE_REF : 31|16@0- (-0.1,0) [-3276.8|3276.7] "deg" EON
+ SG_ ANGLE_OUT : 47|16@0- (1,0) [-32768|32767] "" EON
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" EON
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" EON
+
+CM_ BO_ 1698 "Only sent by the angle-capable EPS firmware (39990+TRW+A020). LINEAR_ANGLE is the rack angle in steering wheel degrees at the on-center ratio, PUBLISHED_ANGLE is the same angle after the variable-ratio map, as in STEERING_SENSORS.";
+CM_ BO_ 1700 "Only sent by the angle-capable EPS firmware (39990+TRW+A020).";
+CM_ SG_ 1700 LAYOUT_4 "always 1 in this layout, 0 in the layouts of older builds";
+CM_ SG_ 1700 REASON "why the EPS is not steering, see opendbc/sunnypilot/car/honda/clarity_angle/protocol.py";

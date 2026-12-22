@@ -11,6 +11,8 @@ from opendbc.car.interfaces import CarStateBase
 
 from opendbc.sunnypilot.car.honda import pcm_acc
 from opendbc.sunnypilot.car.honda.carstate_ext import CarStateExt
+from opendbc.sunnypilot.car.honda.clarity_angle.carstate import CLARITY_ANGLE_MESSAGES, ClarityAngleCarState
+from opendbc.sunnypilot.car.honda.clarity_angle.mode import angle_mode
 
 TransmissionType = structs.CarParams.TransmissionType
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -20,10 +22,11 @@ BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.D
 SETTINGS_BUTTONS_DICT = {CruiseSettings.DISTANCE: ButtonType.gapAdjustCruise, CruiseSettings.LKAS: ButtonType.lkas}
 
 
-class CarState(CarStateBase, CarStateExt):
+class CarState(CarStateBase, CarStateExt, ClarityAngleCarState):
   def __init__(self, CP, CP_SP):
     CarStateBase.__init__(self, CP, CP_SP)
     CarStateExt.__init__(self, CP, CP_SP)
+    ClarityAngleCarState.__init__(self, CP_SP)
     can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
 
     if CP.transmissionType != TransmissionType.manual:
@@ -168,6 +171,7 @@ class CarState(CarStateBase, CarStateExt):
 
     ret.steeringTorque = cp.vl["STEER_STATUS"]["STEER_TORQUE_SENSOR"]
     ret.steeringPressed = abs(ret.steeringTorque) > STEER_THRESHOLD.get(self.CP.carFingerprint, 1200)
+    ClarityAngleCarState.update_clarity_angle(self, ret, cp)
 
     if self.CP.flags & HondaFlags.BOSCH:
       # The PCM always manages its own cruise control state, but doesn't publish it
@@ -245,7 +249,7 @@ class CarState(CarStateBase, CarStateExt):
 
   def get_can_parsers(self, CP, CP_SP):
     parsers = {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], [], CanBus(CP).pt),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], CLARITY_ANGLE_MESSAGES if angle_mode(CP_SP) else [], CanBus(CP).pt),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], CanBus(CP).camera),
     }
     if CP.flags & HondaFlags.HAS_BSM:
