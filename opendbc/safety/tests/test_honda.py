@@ -9,6 +9,7 @@ import opendbc.safety.tests.common as common
 from opendbc.car.structs import CarParams
 from opendbc.safety.tests.gas_interceptor_common import GasInterceptorSafetyTest
 
+from opendbc.sunnypilot.car.honda.eps_angle import DRIVE, STANDBY, MAX_ANGLE, get_max_angle
 from opendbc.sunnypilot.car.honda.values_ext import HondaSafetyFlagsSP
 
 HONDA_N_COMMON_TX_MSGS = [[0xE4, 0], [0x194, 0], [0x1FA, 0], [0x30C, 0], [0x33D, 0]]
@@ -183,6 +184,12 @@ class HondaBase(common.CarSafetyTest):
       self.assertTrue(self._tx(self._send_steer_msg(0x0000)))
       self.assertEqual(controls_allowed, self._tx(self._send_steer_msg(0x1000)))
       self.assertEqual(controls_allowed, self._tx(self._send_steer_msg(1)))
+
+  def test_no_angle_frame_in_torque_mode(self):
+    # to angle firmware, a zero target steers to center
+    self.safety.set_controls_allowed(True)
+    for byte_2 in (0x0C, STANDBY, DRIVE):
+      self.assertFalse(self._tx(common.make_msg(self.STEER_BUS, 0xE4, 5, bytes([0, 0, byte_2, 0, 0]))))
 
   def test_vehicle_moving(self):
     # XMISSION_SPEED is 0.01 kph per bit: 0.01 sets only the low byte, 2.56 only the high byte
@@ -607,5 +614,127 @@ class TestHondaNidecHybridSafety(TestHondaNidecPcmSafety):
   def setUp(self):
     self._safety_param_sp = HondaSafetyFlagsSP.NIDEC_HYBRID
     super().setUp()
+class HondaEpsAngleSafetyBase(HondaBase):
+  """
+    Covers angle steering with angle firmware on the EPS
+  """
+
+  DBC = "honda_clarity_hybrid_2018_can_generated"
+  BRAKE_SIG = "COMPUTER_BRAKE_HYBRID"
+
+  def _angle_meas_msg(self, angle):
+    return self.packer.make_can_msg_safety("EPS_LINEAR_ANGLE", self.PT_BUS, {"LINEAR_ANGLE": angle})
+
+  def _angle_msg(self, target, byte_2=DRIVE, byte_3=0):
+    # target in CAN units, 0.1 deg
+    return common.make_msg(self.STEER_BUS, 0xE4, 5, target.to_bytes(2, "big", signed=True) + bytes([byte_2, byte_3, 0]))
+
+  def _lateral_steer_msg(self):
+    return self._angle_msg(0)
+
+  def _limits(self, speed):
+    speed = max(speed - 1, 1)
+    max_angle = min(int(get_max_angle(speed) * 10 + 1), round(MAX_ANGLE * 10))
+    max_delta = min(int(get_max_angle(speed) * 10 / 100 + 1), 40)
+    return max_angle, max_delta
+
+  def _reset(self, speed, angle=0, controls_allowed=True):
+    # a new real time window
+    self.timer = getattr(self, "timer", 0) + common.RT_INTERVAL
+    self.safety.set_timer(self.timer)
+    for _ in range(common.MAX_SAMPLE_VALS):
+      self._rx(self._speed_msg(speed * 3.6))
+      self._rx(self._angle_meas_msg(-angle / 10))
+    self.safety.set_controls_allowed(controls_allowed)
+    self.assertTrue(self._tx(self._angle_msg(0, STANDBY)))
+
+  def test_no_angle_frame_in_torque_mode(self):
+    pass
+
+  def test_steer_safety_check(self):
+    for controls_allowed in (False, True):
+      for controls_allowed_lateral in (False, True):
+        self._reset(10, controls_allowed=controls_allowed)
+        self.safety.set_controls_allowed_lateral(controls_allowed_lateral)
+        self.assertEqual(controls_allowed or controls_allowed_lateral, self._tx(self._angle_msg(0)))
+
+  def test_allowed_frames(self):
+    self._reset(10)
+    for byte_2 in range(256):
+      self.assertEqual(byte_2 in (0, STANDBY, DRIVE), self._tx(self._angle_msg(0, byte_2)), hex(byte_2))
+      self.assertEqual(byte_2 == DRIVE, self._tx(self._angle_msg(1, byte_2)), hex(byte_2))
+      self.assertFalse(self._tx(self._angle_msg(0, byte_2, byte_3=1)))
+
+  def test_angle_limits(self):
+    for speed in (0, 1, 2, 4, 6, 9, 12, 16, 21, 31, 41):
+      max_angle, max_delta = self._limits(speed)
+      for sign in (-1, 1):
+        for start in (0, sign * (max_angle // 2), sign * (max_angle - max_delta)):
+          for delta in (-max_delta - 1, -max_delta, max_delta, max_delta + 1):
+            if abs(start + delta) > max_angle:
+              continue
+            # from the measured angle, then from the last target
+            self._reset(speed, start)
+            self.assertEqual(abs(delta) <= max_delta, self._tx(self._angle_msg(start + delta)), (speed, start, delta))
+            self._reset(speed, start)
+            self.assertTrue(self._tx(self._angle_msg(start)))
+            self.assertEqual(abs(delta) <= max_delta, self._tx(self._angle_msg(start + delta)), (speed, start, delta))
+
+        # no exception for a wheel that is already outside the limit
+        for angle in (max_angle, max_angle + 1):
+          self._reset(speed, sign * angle)
+          self.assertEqual(angle <= max_angle, self._tx(self._angle_msg(sign * angle)), (speed, sign, angle))
+
+  def test_restarts_at_measured_angle(self):
+    _, max_delta = self._limits(21)
+    for byte_2, target in ((STANDBY, 0), (DRIVE, 3000)):
+      self._reset(21)
+      for i in range(4):
+        self.assertTrue(self._tx(self._angle_msg(i * max_delta)))
+      # not steering, or a violation
+      self.assertEqual(byte_2 == STANDBY, self._tx(self._angle_msg(target, byte_2)))
+      self.assertFalse(self._tx(self._angle_msg(4 * max_delta)))
+      self.assertTrue(self._tx(self._angle_msg(max_delta)))
+
+  def test_start_near_any_recent_measurement(self):
+    _, max_delta = self._limits(21)
+    for target, should_tx in ((-max_delta - 1, False), (-max_delta, True), (25, True), (50 + max_delta, True), (51 + max_delta, False)):
+      self._reset(21)
+      for angle in range(0, 60, 10):
+        self._rx(self._angle_meas_msg(-angle / 10))
+      self.assertEqual(should_tx, self._tx(self._angle_msg(target)), target)
+
+  def test_angle_measurement_timeout(self):
+    self._reset(10)
+    self.safety.set_timer(self.timer + 50000)
+    self.assertTrue(self._tx(self._angle_msg(0)))
+    self.safety.set_timer(self.timer + 50001)
+    self.assertFalse(self._tx(self._angle_msg(0)))
+    self._rx(self._angle_meas_msg(0))
+    self.assertTrue(self._tx(self._angle_msg(0)))
+
+  def test_rt_limits(self):
+    self._reset(10)
+    self.assertTrue(self._tx(self._angle_msg(0)))  # starts the window
+    max_rt_msgs = int(100 * common.RT_INTERVAL / 1e6 * 1.2 + 1)
+    for i in range(max_rt_msgs * 2):
+      self.assertEqual(i <= max_rt_msgs, self._tx(self._angle_msg(0)))
+
+
+class TestHondaNidecEpsAngleSafety(HondaEpsAngleSafetyBase, TestHondaNidecPcmSafety):
+  def setUp(self):
+    self._safety_param_sp = HondaSafetyFlagsSP.NIDEC_HYBRID | HondaSafetyFlagsSP.EPS_ANGLE
+    super().setUp()
+
+
+class TestHondaNidecGasInterceptorEpsAngleSafety(HondaEpsAngleSafetyBase, TestHondaNidecGasInterceptorSafety):
+  def setUp(self):
+    super().setUp()
+    self._safety_param_sp = HondaSafetyFlagsSP.NIDEC_HYBRID | HondaSafetyFlagsSP.GAS_INTERCEPTOR | HondaSafetyFlagsSP.EPS_ANGLE
+    self.safety.set_current_safety_param_sp(self._safety_param_sp)
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, 0)
+    self.safety.init_tests()
+
+
 if __name__ == "__main__":
   unittest.main()

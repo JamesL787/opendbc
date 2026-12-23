@@ -8,6 +8,7 @@ from enum import StrEnum
 
 from opendbc.car import Bus, structs
 from opendbc.can.parser import CANParser
+from opendbc.sunnypilot.car.honda.eps_angle import EpsAngleState, angle_mode
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP
 
 
@@ -15,6 +16,7 @@ class CarStateExt:
   def __init__(self, CP, CP_SP):
     self.CP = CP
     self.CP_SP = CP_SP
+    self.eps_angle = EpsAngleState()
 
   def update_ext(self, ret: structs.CarState, can_parsers: dict[StrEnum, CANParser]) -> None:
     cp = can_parsers[Bus.pt]
@@ -32,3 +34,11 @@ class CarStateExt:
       # Same threshold as panda, equivalent to 1e-5 with previous DBC scaling
       gas = (cp.vl["GAS_SENSOR"]["INTERCEPTOR_GAS"] + cp.vl["GAS_SENSOR"]["INTERCEPTOR_GAS2"]) // 2
       ret.gasPressed = gas > 492
+
+    if angle_mode(self.CP, self.CP_SP):
+      self.eps_angle.update(cp)
+      if self.eps_angle.angle_seen:
+        ret.steeringAngleDeg = self.eps_angle.angle_deg
+      # The EPS lets go of the wheel on NO_TORQUE_ALERT_2, don't steer against the driver when it comes back
+      no_torque = cp.vl["STEER_STATUS"]["STEER_STATUS"] == 4
+      ret.steerFaultTemporary = ret.steerFaultTemporary or not self.eps_angle.ready or no_torque

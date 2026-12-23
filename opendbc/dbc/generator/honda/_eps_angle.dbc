@@ -1,0 +1,31 @@
+BO_ 1698 EPS_LINEAR_ANGLE: 8 EPS
+ SG_ LINEAR_ANGLE : 7|16@0- (-0.1,0) [-3276.8|3276.7] "deg" EON
+ SG_ PUBLISHED_ANGLE : 23|16@0- (-0.1,0) [-3276.8|3276.7] "deg" EON
+ SG_ INTEGRATOR : 39|16@0- (1,0) [-32768|32767] "" EON
+ SG_ LOOP_RUNNING : 48|1@0+ (1,0) [0|1] "" EON
+ SG_ REF_LATCHED : 49|1@0+ (1,0) [0|1] "" EON
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" EON
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" EON
+
+BO_ 1700 EPS_ANGLE_STATUS: 8 EPS
+ SG_ LAYOUT : 7|1@0+ (1,0) [0|1] "" EON
+ SG_ LOOP_FAULT : 6|1@0+ (1,0) [0|1] "" EON
+ SG_ LOOP_RUNNING : 5|1@0+ (1,0) [0|1] "" EON
+ SG_ LATERAL_ACCEL_CLAMPED : 4|1@0+ (1,0) [0|1] "" EON
+ SG_ LKAS_STATE : 3|2@0+ (1,0) [0|3] "" EON
+ SG_ ACTIVE_MODE : 1|2@0+ (1,0) [0|3] "" EON
+ SG_ BUILD_ID : 15|8@0+ (1,0) [0|255] "" EON
+ SG_ GAIN : 23|4@0+ (1,0) [0|15] "" EON
+ SG_ NOT_RUNNING_REASON : 19|4@0+ (1,0) [0|15] "" EON
+ SG_ ANGLE_REFERENCE : 31|16@0- (-0.1,0) [-3276.8|3276.7] "deg" EON
+ SG_ OUTPUT : 47|16@0- (1,0) [-32768|32767] "" EON
+ SG_ COUNTER : 61|2@0+ (1,0) [0|3] "" EON
+ SG_ CHECKSUM : 59|4@0+ (1,0) [0|15] "" EON
+
+CM_ BO_ 1698 "Only sent by angle firmware. LINEAR_ANGLE is the angle before the variable ratio map, in steering wheel degrees at the on-center ratio.";
+CM_ SG_ 1698 PUBLISHED_ANGLE "STEER_ANGLE at the same time";
+CM_ SG_ 1698 REF_LATCHED "LINEAR_ANGLE is valid, the EPS will not steer without it";
+CM_ BO_ 1700 "Only sent by angle firmware.";
+CM_ SG_ 1700 ANGLE_REFERENCE "rate limited target the EPS is tracking";
+VAL_ 1700 ACTIVE_MODE 0 "torque" 1 "angle" ;
+VAL_ 1700 NOT_RUNNING_REASON 0 "steering" 1 "no_request" 2 "mode_switch_pending" 3 "protocol" 4 "target_jump" 5 "stale_target" 6 "angle_invalid" 7 "no_authority" 8 "lkas_not_engaged" ;

@@ -10,6 +10,7 @@ from opendbc.sunnypilot.car.honda.mads import MadsCarController
 from opendbc.sunnypilot.car.honda.gas_interceptor import GasInterceptorCarController
 from opendbc.sunnypilot.car.honda.icbm import IntelligentCruiseButtonManagementInterface
 from opendbc.sunnypilot.car.honda.eps_mod import EpsModCarController
+from opendbc.sunnypilot.car.honda.eps_angle import EpsAngleCarController, angle_mode, create_angle_steering_control
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -93,13 +94,14 @@ def process_hud_alert(hud_alert):
 
 
 class CarController(CarControllerBase, MadsCarController, GasInterceptorCarController, IntelligentCruiseButtonManagementInterface,
-                    EpsModCarController):
+                    EpsModCarController, EpsAngleCarController):
   def __init__(self, dbc_names, CP, CP_SP):
     CarControllerBase.__init__(self, dbc_names, CP, CP_SP)
     MadsCarController.__init__(self)
     GasInterceptorCarController.__init__(self, CP, CP_SP)
     IntelligentCruiseButtonManagementInterface.__init__(self, CP, CP_SP)
     EpsModCarController.__init__(self, CP, CP_SP)
+    EpsAngleCarController.__init__(self)
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.params = CarControllerParams(CP)
     self.CAN = hondacan.CanBus(CP)
@@ -162,7 +164,12 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
         can_sends.append(make_tester_present_msg(0x18DAB0F1, 1, suppress_response=True))
 
     # Send steering command.
-    can_sends.append(hondacan.create_steering_control(self.packer, self.CAN, apply_torque, CC.latActive, self.tja_control))
+    eps_angle_mode = angle_mode(self.CP, self.CP_SP)
+    if eps_angle_mode:
+      steering, apply_angle = EpsAngleCarController.update_eps_angle(self, CC.latActive, actuators.steeringAngleDeg, CS)
+      can_sends.append(create_angle_steering_control(self.packer, self.CAN.lkas, steering, apply_angle))
+    else:
+      can_sends.append(hondacan.create_steering_control(self.packer, self.CAN, apply_torque, CC.latActive, self.tja_control))
 
     # wind brake from air resistance decel at high speed
     wind_brake = np.interp(CS.out.vEgo, [0.0, 2.3, 35.0], [0.001, 0.002, 0.15])
@@ -262,6 +269,10 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     new_actuators.brake = self.brake
     new_actuators.torque = self.last_torque
     new_actuators.torqueOutputCan = apply_torque
+    if eps_angle_mode:
+      new_actuators.torque = 0.0
+      new_actuators.torqueOutputCan = 0
+      new_actuators.steeringAngleDeg = self.apply_angle
 
     self.frame += 1
     return new_actuators, can_sends

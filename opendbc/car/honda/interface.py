@@ -10,6 +10,7 @@ from opendbc.car.honda.carstate import CarState
 from opendbc.car.honda.radar_interface import RadarInterface
 from opendbc.car.interfaces import CarInterfaceBase
 
+from opendbc.sunnypilot.car.honda.eps_angle import is_angle_eps
 from opendbc.sunnypilot.car.honda.values_ext import HondaFlagsSP, HondaSafetyFlagsSP
 
 TransmissionType = structs.CarParams.TransmissionType
@@ -226,6 +227,9 @@ class CarInterface(CarInterfaceBase):
       if fw.ecu == "eps" and b"," in fw.fwVersion:
         ret.flags |= HondaFlagsSP.EPS_MODIFIED.value
         stock_cp.dashcamOnly = False
+
+    if is_angle_eps(candidate, car_fw):
+      ret.flags |= HondaFlagsSP.EPS_ANGLE.value
 
     if bool(stock_cp.flags & HondaFlags.NIDEC) and bool(stock_cp.flags & HondaFlags.HYBRID):
       ret.flags |= HondaFlagsSP.NIDEC_HYBRID.value
