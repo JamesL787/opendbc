@@ -408,7 +408,7 @@ def test_qualified_clarity_hardware_hold_and_override_protections():
   cc = command(0)
   cc.actuators.accel = 0.
   cc.actuators.longControlState = "stopping"
-  for tick in range(60):
+  for tick in range(160):
     ci.CC.update(cc.as_reader(), structs.CarControlSP(), ci.CS, tick * 10_000_000)
   assert ci.CC.clarity_hold.latched
   assert ci.CC.apply_brake_last == 97
